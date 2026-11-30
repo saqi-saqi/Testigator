@@ -315,6 +315,18 @@ export async function listRuns(opts = {}) {
   }
 }
 
+export async function deleteRun(runId) {
+  const run = runs.get(runId) || await getRun(runId);
+  if (!run) return { ok: false, reason: 'not-found' };
+  if (!isTerminal(run.status)) {
+    return { ok: false, reason: 'active', status: run.status };
+  }
+  runs.delete(runId);
+  const deleted = dbDeleteRun(runId);
+  await fs.rm(evidenceDirFor(runId), { recursive: true, force: true }).catch(() => {});
+  return deleted ? { ok: true, deleted: runId } : { ok: false, reason: 'not-found' };
+}
+
 export async function cancelRun(runId) {
   const run = runs.get(runId) || await getRun(runId);
   if (!run) return { ok: false, reason: 'not-found' };

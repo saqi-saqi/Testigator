@@ -1,53 +1,70 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="Testigator — autonomous AI-powered website QA: accessibility, API, performance, security and visual testing with live results.">
-  <meta name="theme-color" content="#0b1020">
-  <title>Testigator — Website QA & Monitoring</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%236366f1'/%3E%3Cstop offset='1' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='26' fill='none' stroke='url(%23g)' stroke-width='8' stroke-linecap='round' stroke-dasharray='122 163' transform='rotate(-90 32 32)'/%3E%3Ccircle cx='32' cy='32' r='7' fill='url(%23g)'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#0B0F0A">
+  <title>Testigator — QA control center</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header class="header">
-    <a href="#/" class="brand" aria-label="Testigator home">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
-          <defs>
-            <linearGradient id="brand-grad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stop-color="#6366f1"/>
-              <stop offset="1" stop-color="#22d3ee"/>
-            </linearGradient>
-          </defs>
-          <circle cx="16" cy="16" r="12" fill="none" stroke="url(#brand-grad)" stroke-width="5" stroke-linecap="round" stroke-dasharray="56 76" transform="rotate(-90 16 16)"/>
-          <circle cx="16" cy="16" r="4" fill="url(#brand-grad)"/>
-        </svg>
-      </span>
-      <span class="brand-text">
-        <strong>Testigator</strong>
-        <small>AI-powered website QA &amp; monitoring</small>
-      </span>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <a class="brand" href="#/" aria-label="Testigator home">
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <defs>
+          <linearGradient id="tgg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#B1DA00"/>
+            <stop offset=".55" stop-color="#BFF103"/>
+            <stop offset="1" stop-color="#CEFC21"/>
+          </linearGradient>
+        </defs>
+        <path fill="url(#tgg)" fill-rule="evenodd" d="M5 18 31 11q8-2 13 4l1.5 4-4.5 2.5-2.5 4.5-3-4.5-3 4.5-3-4.5-3 4.5-3-4.5-3 4.5-3-4.5-3 4.5L6 22Zm22.5-3.5a2.4 2.4 0 1 0 .01 0Z"/>
+        <path fill="url(#tgg)" d="M8 30l5-3.5 3 3.5 4-3.5 4 3.5 4-3.5 4 3.5 3.5 0 4.5 2-2 4H12Z"/>
+      </svg>
+      <span>Testigator</span>
     </a>
-    <nav class="nav" aria-label="Main navigation">
-      <a href="#/" class="nav-link" data-route="runs">Runs</a>
-      <a href="#/monitors" class="nav-link" data-route="monitors">Monitors</a>
-      <a href="#/baselines" class="nav-link" data-route="baselines">Visual Baselines</a>
-      <a href="#/trends" class="nav-link" data-route="trends">Trends</a>
-      <button id="refresh" class="btn btn-ghost">↻ Refresh</button>
+    <nav class="nav" aria-label="Primary">
+      <a href="#/" data-route="runs">Runs</a>
+      <a href="#/monitors" data-route="monitors">Monitors</a>
+      <a href="#/baselines" data-route="baselines">Baselines</a>
+      <a href="#/trends" data-route="trends">Trends</a>
     </nav>
+    <div class="top-right">
+      <button id="conn" type="button" class="chip-btn" title="Connection status — click to re-probe the API">
+        <span class="conn-dot"></span>
+        <span id="conn-label">Connecting…</span>
+      </button>
+      <button id="api-key-btn" type="button" class="btn icon-btn" title="API connection &amp; token" aria-label="API connection settings"></button>
+      <button id="theme-btn" type="button" class="btn icon-btn" title="Toggle theme" aria-label="Toggle color theme"></button>
+    </div>
   </header>
 
-  <main id="app" class="container">
-    <div class="loading">Loading…</div>
-  </main>
+  <div id="setup-wrap" hidden>
+    <div class="setup-banner" role="status">
+      <span id="sb-ic"></span>
+      <div class="sb-body" id="setup-body"></div>
+      <div class="sb-actions">
+        <button type="button" class="btn btn-sm btn-primary" id="sb-connect">Connect to my backend</button>
+        <button type="button" class="btn btn-sm" id="sb-dismiss">Dismiss</button>
+      </div>
+    </div>
+  </div>
 
-  <footer class="footer">
-    <p>Testigator — autonomous website QA · crawls, plans with AI, tests, and watches your sites</p>
+  <main id="main" tabindex="-1"></main>
+
+  <footer class="foot">
+    <span>Testigator — crawl, plan, test &amp; gate your web apps</span>
+    <span class="mono">v1.0.0</span>
   </footer>
+
+  <div id="toasts" aria-live="polite"></div>
 
   <script src="/app.js"></script>
 </body>

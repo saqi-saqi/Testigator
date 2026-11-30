@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="Testigator alligator logo">
+  <defs>
+    <linearGradient id="tgg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#B1DA00"/>
+      <stop offset=".55" stop-color="#BFF103"/>
+      <stop offset="1" stop-color="#CEFC21"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#tgg)" fill-rule="evenodd" d="M5 18 31 11q8-2 13 4l1.5 4-4.5 2.5-2.5 4.5-3-4.5-3 4.5-3-4.5-3 4.5-3-4.5-3 4.5-3-4.5-3 4.5L6 22Zm22.5-3.5a2.4 2.4 0 1 0 .01 0Z"/>
+  <path fill="url(#tgg)" d="M8 30l5-3.5 3 3.5 4-3.5 4 3.5 4-3.5 4 3.5 3.5 0 4.5 2-2 4H12Z"/>
+</svg>

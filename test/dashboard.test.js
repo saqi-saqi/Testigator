@@ -164,6 +164,24 @@ describe('computeTrends', () => {
     // Phase 4 returns empty array — Phase 6 will fill this in
     assert.equal(t.flakyTests.length, 0);
   });
+
+  it('picks the 10 newest runs in chronological order when given a DESC-sorted list', () => {
+    const descRuns = Array.from({ length: 15 }, (_, idx) => {
+      const n = 15 - idx; // newest (15) first down to 1
+      return {
+        runId: `r_${n}`,
+        url: 'https://example.com',
+        status: 'completed',
+        startedAt: new Date(Date.UTC(2026, 0, n)).toISOString(),
+        score: 70 + n,
+        summary: { bySeverity: {}, byCategory: {} },
+      };
+    });
+    const t = computeTrends(descRuns);
+    assert.equal(t.scoreTrend.length, 10);
+    assert.equal(t.scoreTrend[0].runId, 'r_6');   // oldest of the newest 10
+    assert.equal(t.scoreTrend[9].runId, 'r_15');  // newest run on the right
+  });
 });
 
 // ─── runDiff (run-to-run comparison service) ─────────────────────────
@@ -625,5 +643,80 @@ describe('dashboard server (live HTTP)', () => {
     const res = await fetch(`${base}/api/nope`, { headers: { Origin: 'http://localhost:8080' } });
     assert.equal(res.status, 404);
     assert.equal(res.headers.get('access-control-allow-origin'), 'http://localhost:8080');
+  });
+
+  it('GET /api/runs supports limit, offset, status, and url query filters', async () => {
+    const limited = await (await fetch(`${base}/api/runs?limit=1&offset=0`)).json();
+    assert.equal(limited.runs.length, 1);
+
+    const byUrl = await (await fetch(`${base}/api/runs?url=${encodeURIComponent('https://diff.test')}`)).json();
+    assert.ok(byUrl.runs.length >= 2);
+    assert.ok(byUrl.runs.every(r => r.url === 'https://diff.test'));
+
+    const missing = await (await fetch(`${base}/api/runs?url=${encodeURIComponent('https://none.test')}`)).json();
+    assert.equal(missing.runs.length, 0);
+  });
+
+  it('GET /api/trends?url= filters aggregate metrics by target URL', async () => {
+    const scoped = await (await fetch(`${base}/api/trends?url=${encodeURIComponent('https://diff.test')}`)).json();
+    assert.equal(scoped.completedRuns, 2);
+    assert.equal(scoped.avgScore, 85); // (80 + 90) / 2
+
+    const empty = await (await fetch(`${base}/api/trends?url=${encodeURIComponent('https://none.test')}`)).json();
+    assert.equal(empty.totalRuns, 0);
+    assert.equal(empty.avgScore, null);
+  });
+
+  it('GET /api/runs/:id/report.(sarif|junit|md) exports CI report formats', async () => {
+    const sarifRes = await fetch(`${base}/api/runs/run_diff_b/report.sarif`);
+    assert.equal(sarifRes.status, 200);
+    const sarif = await sarifRes.json();
+    assert.equal(sarif.version, '2.1.0');
+    assert.equal(sarif.runs[0].results.length, 3);
+
+    const junitRes = await fetch(`${base}/api/runs/run_diff_b/report.junit`);
+    assert.equal(junitRes.status, 200);
+    assert.match(junitRes.headers.get('content-type') || '', /xml/);
+    const xml = await junitRes.text();
+    assert.match(xml, /<testsuites/);
+
+    const mdRes = await fetch(`${base}/api/runs/run_diff_b/report.md`);
+    assert.equal(mdRes.status, 200);
+    assert.match(mdRes.headers.get('content-type') || '', /markdown/);
+    const md = await mdRes.text();
+    assert.match(md, /Testigator QA gate/);
+  });
+
+  it('POST /api/runs/:id/rerun → 404 on unknown run', async () => {
+    const res = await fetch(`${base}/api/runs/no_such_run/rerun`, { method: 'POST' });
+    assert.equal(res.status, 404);
+  });
+
+  it('DELETE /api/runs/:id deletes terminal runs, rejects active runs (409) and unknown runs (404)', async () => {
+    saveRun({
+      runId: 'run_to_delete',
+      url: 'https://diff.test',
+      status: 'completed',
+      startedAt: '2026-01-01T09:00:00.000Z',
+      findings: [],
+    });
+    saveRun({
+      runId: 'run_active_keep',
+      url: 'https://diff.test',
+      status: 'running',
+      startedAt: '2026-01-01T09:05:00.000Z',
+      findings: [],
+    });
+
+    const delOk = await fetch(`${base}/api/runs/run_to_delete`, { method: 'DELETE' });
+    assert.equal(delOk.status, 200);
+    assert.equal((await delOk.json()).deleted, 'run_to_delete');
+    assert.equal((await fetch(`${base}/api/runs/run_to_delete`)).status, 404);
+
+    const delActive = await fetch(`${base}/api/runs/run_active_keep`, { method: 'DELETE' });
+    assert.equal(delActive.status, 409);
+
+    const delMissing = await fetch(`${base}/api/runs/does_not_exist`, { method: 'DELETE' });
+    assert.equal(delMissing.status, 404);
   });
 });

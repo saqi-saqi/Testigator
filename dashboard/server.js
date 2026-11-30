@@ -414,8 +414,14 @@ const TICKETS = new Map();
 const TICKET_TTL_MS = 30_000;
 
 export function createTicket() {
+  const now = Date.now();
+  if (TICKETS.size > 100) {
+    for (const [k, exp] of TICKETS) {
+      if (now > exp) TICKETS.delete(k);
+    }
+  }
   const ticket = crypto.randomUUID();
-  TICKETS.set(ticket, Date.now() + TICKET_TTL_MS);
+  TICKETS.set(ticket, now + TICKET_TTL_MS);
   return ticket;
 }
 
@@ -677,6 +683,45 @@ async function handleCancelRun(res, runId) {
   sendJson(res, 200, result);
 }
 
+async function handleDeleteRun(res, runId) {
+  try {
+    const { deleteRun } = await runManager();
+    const result = await deleteRun(runId);
+    if (!result.ok) {
+      sendError(res, result.reason === 'not-found' ? 404 : 409, result.reason === 'not-found' ? 'Run not found' : `Cannot delete ${result.status} run — stop it first`);
+      return;
+    }
+    sendJson(res, 200, { ok: true, deleted: runId });
+  } catch (err) {
+    sendError(res, 500, `Failed to delete run: ${err.message}`);
+  }
+}
+
+async function handleRerun(res, runId) {
+  try {
+    const { getRun, createRun, createRunWithMatrix } = await runManager();
+    const prev = await getRun(runId);
+    if (!prev) {
+      sendError(res, 404, `Run not found: ${runId}`);
+      return;
+    }
+    const { registerAllExecutors } = await import('../src/executors/index.js');
+    registerAllExecutors();
+    const { registerLegacyChecks } = await import('../src/checks/index.js');
+    registerLegacyChecks();
+
+    const mode = prev.mode || 'matrix';
+    const opts = { ...(prev.options || {}) };
+    delete opts.previousRunId;
+    const newRunId = mode === 'legacy'
+      ? await createRun(prev.url, opts)
+      : await createRunWithMatrix({ url: prev.url, options: opts });
+    sendJson(res, 202, { runId: newRunId, mode, rerunOf: runId });
+  } catch (err) {
+    sendError(res, 400, `Failed to re-run: ${err.message}`);
+  }
+}
+
 // ─── monitor handlers (Rung 3) ───────────────────────────────────────
 
 async function handleListMonitors(res) {
@@ -857,10 +902,22 @@ async function handleRunMonitor(res, id) {
   }
 }
 
-async function handleListRuns(res) {
+async function handleListRuns(res, url) {
   try {
     const { listRuns } = await runManager();
-    const runs = await listRuns();
+    const sp = url?.searchParams;
+    const opts = {};
+    if (sp) {
+      const limit = Number(sp.get('limit'));
+      const offset = Number(sp.get('offset'));
+      const status = sp.get('status')?.trim();
+      const targetUrl = sp.get('url')?.trim();
+      if (Number.isFinite(limit) && limit > 0) opts.limit = limit;
+      if (Number.isFinite(offset) && offset >= 0) opts.offset = offset;
+      if (status) opts.status = status;
+      if (targetUrl) opts.url = targetUrl;
+    }
+    const runs = await listRuns(opts);
     sendJson(res, 200, { runs, count: runs.length });
   } catch (err) {
     sendError(res, 500, `Failed to list runs: ${err.message}`);
@@ -891,6 +948,17 @@ async function loadRunPlan(runId) {
   }
 }
 
+function normalizeTriageUrl(raw) {
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    const p = u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, '');
+    return `${u.protocol}//${u.host}${p}${u.hash || ''}`;
+  } catch {
+    return String(raw).trim();
+  }
+}
+
 async function handleGetRun(res, runId) {
   try {
     const { getRun } = await runManager();
@@ -901,13 +969,22 @@ async function handleGetRun(res, runId) {
     }
     const payload = { ...run };
 
-    // Merge triage states into findings (default 'open')
+    // Merge triage states into findings (default 'open'), with URL-normalized fallback
     if (Array.isArray(run.findings) && run.findings.length > 0) {
       const states = await loadTriageStates(runId);
       if (states) {
+        const normalizedStates = new Map();
+        for (const [k, v] of Object.entries(states)) {
+          const sep = k.indexOf('|');
+          if (sep > 0) {
+            normalizedStates.set(`${k.slice(0, sep)}|${normalizeTriageUrl(k.slice(sep + 1))}`, v);
+          }
+        }
         payload.findings = run.findings.map(f => ({
           ...f,
-          triageState: states[`${f.ruleId}|${f.pageUrl}`] || 'open',
+          triageState: states[`${f.ruleId}|${f.pageUrl}`]
+            || normalizedStates.get(`${f.ruleId}|${normalizeTriageUrl(f.pageUrl)}`)
+            || 'open',
         }));
       }
     }
@@ -1117,6 +1194,33 @@ async function handleGetReport(res, runId, format) {
         'Content-Disposition': `attachment; filename="${runId}.pdf"`,
       });
       res.end(pdf);
+      return;
+    }
+    if (format === 'sarif') {
+      const { toSarif } = await import('../src/reporting/sarif.js');
+      sendAttachment(res, `${runId}.sarif.json`, JSON.stringify(toSarif(run), null, 2));
+      return;
+    }
+    if (format === 'junit') {
+      const { toJUnitXml } = await import('../src/reporting/junit.js');
+      res.writeHead(200, {
+        'Content-Type': 'application/xml; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${runId}.junit.xml"`,
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      });
+      res.end(toJUnitXml(run));
+      return;
+    }
+    if (format === 'md') {
+      const { toMarkdown } = await import('../src/reporting/markdown.js');
+      res.writeHead(200, {
+        'Content-Type': 'text/markdown; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${runId}.md"`,
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      });
+      res.end(toMarkdown(run));
       return;
     }
     if (format === 'json') {
@@ -1440,20 +1544,24 @@ async function handleWaiveBaseline(req, res, idParam) {
   }
 }
 
-async function handleTrends(res) {
+async function handleTrends(res, url) {
   try {
     const { listRuns } = await runManager();
-    const runs = await listRuns();
+    const targetUrl = url?.searchParams?.get('url')?.trim() || undefined;
+    const runs = await listRuns({ ...(targetUrl ? { url: targetUrl } : {}) });
     const trends = computeTrends(runs);
 
     // Phase 6: include flaky test detection from recorded history
     try {
       const { FlakyTracker } = await import('../src/matrix/flakyTracker.js');
       const tracker = new FlakyTracker({ dataDir: DATA_DIR });
-      trends.flakyTests = await tracker.detectFlakyTests();
+      const detected = await tracker.detectFlakyTests();
+      trends.flakyTests = targetUrl ? detected.filter(f => f.url === targetUrl) : detected;
+      trends.flakyStats = typeof tracker.stats === 'function' ? await tracker.stats() : null;
     } catch (err) {
       // Flaky tracking is best-effort — don't fail the whole trends endpoint
       trends.flakyTests = [];
+      trends.flakyStats = null;
       trends.flakyError = err.message;
     }
 
@@ -1518,16 +1626,19 @@ export function computeTrends(runs) {
     ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
     : null;
 
-  // Score trend: last 10 completed runs (oldest first for chart)
-  const scoreTrend = completed
-    .slice(-10)
-    .reverse()
-    .map(r => ({
-      runId: r.runId,
-      url: r.url,
-      startedAt: r.startedAt,
-      score: r.score,
-    }));
+  // Score trend: last 10 completed runs.
+  // dbListRuns returns newest-first (started_at DESC), so detect DESC lists
+  // and take the first 10 reversed (oldest → newest) instead of the oldest 10.
+  const firstTs = Date.parse(completed[0]?.startedAt || '');
+  const lastTs = Date.parse(completed[completed.length - 1]?.startedAt || '');
+  const isDesc = completed.length > 1 && Number.isFinite(firstTs) && Number.isFinite(lastTs) && firstTs > lastTs;
+  const recentCompleted = isDesc ? completed.slice(0, 10).reverse() : completed.slice(-10).reverse();
+  const scoreTrend = recentCompleted.map(r => ({
+    runId: r.runId,
+    url: r.url,
+    startedAt: r.startedAt,
+    score: r.score,
+  }));
 
   // Aggregate findings across runs
   const bySeverity = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
@@ -1593,10 +1704,15 @@ async function handleSSE(req, res, runId) {
     'X-Accel-Buffering': 'no',  // disable nginx buffering
   });
 
-  // Send existing events first (replay)
+  // Send existing events first (replay), honoring Last-Event-ID / ?since=
+  const sinceHeader = Number(req.headers['last-event-id']);
+  const sinceQuery = Number(new URL(req.url, 'http://127.0.0.1').searchParams.get('since'));
+  const startIdx = Number.isInteger(sinceHeader) && sinceHeader >= 0
+    ? sinceHeader + 1
+    : (Number.isInteger(sinceQuery) && sinceQuery >= 0 ? sinceQuery : 0);
   if (run.events) {
-    for (const evt of run.events) {
-      res.write(`data: ${JSON.stringify({ type: 'progress', ...evt })}\n\n`);
+    for (let i = startIdx; i < run.events.length; i++) {
+      res.write(`id: ${i}\ndata: ${JSON.stringify({ type: 'progress', ...run.events[i] })}\n\n`);
     }
   }
 
@@ -1673,7 +1789,7 @@ async function handleRoute(req, res) {
       return await handleCreateTicket(res);
     }
     if (pathname === '/api/runs' && method === 'GET') {
-      return await handleListRuns(res);
+      return await handleListRuns(res, url);
     }
     if (pathname === '/api/runs' && method === 'POST') {
       return await handleCreateRun(req, res);
@@ -1682,7 +1798,7 @@ async function handleRoute(req, res) {
       return await handleCreatePlan(req, res);
     }
     if (pathname === '/api/trends' && method === 'GET') {
-      return await handleTrends(res);
+      return await handleTrends(res, url);
     }
     if (pathname === '/health' && method === 'GET') {
       return await handleHealth(res);
@@ -1733,6 +1849,14 @@ async function handleRoute(req, res) {
     if (runMatch && method === 'GET') {
       return await handleGetRun(res, runMatch[1]);
     }
+    if (runMatch && method === 'DELETE') {
+      return await handleDeleteRun(res, runMatch[1]);
+    }
+
+    const rerunMatch = pathname.match(/^\/api\/runs\/([^/]+)\/rerun$/);
+    if (rerunMatch && method === 'POST') {
+      return await handleRerun(res, rerunMatch[1]);
+    }
 
     const findingsMatch = pathname.match(/^\/api\/runs\/([^/]+)\/findings$/);
     if (findingsMatch && method === 'PATCH') {
@@ -1776,7 +1900,7 @@ async function handleRoute(req, res) {
       return await handleSSE(req, res, eventsMatch[1]);
     }
 
-    const reportMatch = pathname.match(/^\/api\/runs\/([^/]+)\/report\.(json|html|pdf)$/);
+    const reportMatch = pathname.match(/^\/api\/runs\/([^/]+)\/report\.(json|html|pdf|sarif|junit|md)$/);
     if (reportMatch && method === 'GET') {
       return await handleGetReport(res, reportMatch[1], reportMatch[2]);
     }
@@ -1820,6 +1944,9 @@ async function handleRoute(req, res) {
     }
     if (pathname === '/app.js') {
       return await sendStaticFile(res, path.join(PUBLIC_DIR, 'app.js'));
+    }
+    if (pathname === '/logo.svg' || pathname === '/favicon.svg') {
+      return await sendStaticFile(res, path.join(PUBLIC_DIR, 'logo.svg'));
     }
 
     sendError(res, 404, `Not found: ${method} ${pathname}`);
